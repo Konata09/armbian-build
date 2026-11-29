@@ -1,0 +1,122 @@
+/dts-v1/;
+/plugin/;
+
+/*
+ * RK3576 CX-YH PVTPLL Voltage-Scaling Overclock Overlay
+ * Reference ceiling aligned with RK3588 OC profile (big <= 1.20V, lit/NPU <= 1.10V).
+ * Lower OPPs retain stock PVTM-binned voltages for cool/efficient idle.
+ * Intermediate OPPs (2112MHz @ 1.05V, 1920MHz @ 1.00V) provide smooth thermal step-down.
+ */
+/ {
+	fragment@0 {
+		target = <&vdd_cpu_big_s0>;
+		__overlay__ {
+			regulator-max-microvolt = <1200000>;
+		};
+	};
+
+	fragment@1 {
+		target = <&vdd_cpu_lit_s0>;
+		__overlay__ {
+			regulator-max-microvolt = <1200000>;
+		};
+	};
+
+	fragment@2 {
+		target = <&vdd_npu_s0>;
+		__overlay__ {
+			regulator-max-microvolt = <1200000>;
+		};
+	};
+
+	fragment@3 {
+		target = <&cluster0_opp_table>;
+		__overlay__ {
+			opp-s-1920000000 {
+				opp-supported-hw = <0xf9 0xffff>;
+				opp-hz = /bits/ 64 <1920000000>;
+				opp-microvolt     = <1000000 1000000 1100000>;
+				opp-microvolt-L1  = <1000000 1000000 1100000>;
+				opp-microvolt-L2  = <1000000 1000000 1100000>;
+				opp-microvolt-L3  = <1000000 1000000 1100000>;
+				opp-microvolt-L4  = <1000000 1000000 1100000>;
+				opp-microvolt-L5  = <1000000 1000000 1100000>;
+				opp-microvolt-L6  = <1000000 1000000 1100000>;
+				opp-microvolt-L7  = <1000000 1000000 1100000>;
+				opp-microvolt-L8  = <1000000 1000000 1100000>;
+				opp-microvolt-L9  = <1000000 1000000 1100000>;
+				opp-microvolt-L10 = <1000000 1000000 1100000>;
+				clock-latency-ns = <40000>;
+			};
+
+			opp-2016000000 {
+				opp-microvolt     = <1100000 1100000 1100000>;
+				opp-microvolt-L1  = <1100000 1100000 1100000>;
+				opp-microvolt-L2  = <1100000 1100000 1100000>;
+				opp-microvolt-L3  = <1100000 1100000 1100000>;
+				opp-microvolt-L4  = <1100000 1100000 1100000>;
+				opp-microvolt-L5  = <1100000 1100000 1100000>;
+				opp-microvolt-L6  = <1100000 1100000 1100000>;
+				opp-microvolt-L7  = <1100000 1100000 1100000>;
+				opp-microvolt-L8  = <1100000 1100000 1100000>;
+				opp-microvolt-L9  = <1100000 1100000 1100000>;
+				opp-microvolt-L10 = <1100000 1100000 1100000>;
+			};
+		};
+	};
+
+	fragment@4 {
+		target = <&cluster1_opp_table>;
+		__overlay__ {
+			opp-s-2112000000 {
+				opp-supported-hw = <0xf9 0xffff>;
+				opp-hz = /bits/ 64 <2112000000>;
+				opp-microvolt     = <1050000 1050000 1200000>;
+				opp-microvolt-L1  = <1050000 1050000 1200000>;
+				opp-microvolt-L2  = <1050000 1050000 1200000>;
+				opp-microvolt-L3  = <1050000 1050000 1200000>;
+				opp-microvolt-L4  = <1050000 1050000 1200000>;
+				opp-microvolt-L5  = <1050000 1050000 1200000>;
+				opp-microvolt-L6  = <1050000 1050000 1200000>;
+				opp-microvolt-L7  = <1050000 1050000 1200000>;
+				opp-microvolt-L8  = <1050000 1050000 1200000>;
+				opp-microvolt-L9  = <1050000 1050000 1200000>;
+				opp-microvolt-L10 = <1050000 1050000 1200000>;
+				clock-latency-ns = <40000>;
+			};
+
+			opp-2208000000 {
+				opp-microvolt     = <1200000 1200000 1200000>;
+				opp-microvolt-L1  = <1200000 1200000 1200000>;
+				opp-microvolt-L2  = <1200000 1200000 1200000>;
+				opp-microvolt-L3  = <1200000 1200000 1200000>;
+				opp-microvolt-L4  = <1200000 1200000 1200000>;
+				opp-microvolt-L5  = <1200000 1200000 1200000>;
+				opp-microvolt-L6  = <1200000 1200000 1200000>;
+				opp-microvolt-L7  = <1200000 1200000 1200000>;
+				opp-microvolt-L8  = <1200000 1200000 1200000>;
+				opp-microvolt-L9  = <1200000 1200000 1200000>;
+				opp-microvolt-L10 = <1200000 1200000 1200000>;
+			};
+		};
+	};
+
+	fragment@5 {
+		target = <&npu_opp_table>;
+		__overlay__ {
+			opp-950000000 {
+				opp-microvolt     = <1100000 1100000 1100000>;
+				opp-microvolt-L1  = <1100000 1100000 1100000>;
+				opp-microvolt-L2  = <1100000 1100000 1100000>;
+				opp-microvolt-L3  = <1100000 1100000 1100000>;
+				opp-microvolt-L4  = <1100000 1100000 1100000>;
+				opp-microvolt-L5  = <1100000 1100000 1100000>;
+				opp-microvolt-L6  = <1100000 1100000 1100000>;
+				opp-microvolt-L7  = <1100000 1100000 1100000>;
+				opp-microvolt-L8  = <1100000 1100000 1100000>;
+				opp-microvolt-L9  = <1100000 1100000 1100000>;
+				opp-microvolt-L10 = <1100000 1100000 1100000>;
+			};
+		};
+	};
+};

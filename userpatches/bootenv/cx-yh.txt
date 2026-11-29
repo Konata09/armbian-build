@@ -3,3 +3,4 @@ bootlogo=false
 console=serial
 extraargs=cma=256M mitigations=off
 docker_optimizations=off
+user_overlays=rk3576-opp-oc

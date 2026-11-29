@@ -188,3 +188,14 @@ function post_family_tweaks__cx_yh_hold_packages() {
 	display_alert "$BOARD" "Holding custom kernel, dtb and u-boot packages" "info"
 	chroot_sdcard apt-mark hold "linux-image-${BRANCH}-${LINUXFAMILY}" "linux-dtb-${BRANCH}-${LINUXFAMILY}" "linux-u-boot-${BOARD}-${BRANCH}"
 }
+
+function post_family_tweaks__cx_yh_install_oc_overlay() {
+	display_alert "$BOARD" "Compiling and installing RK3576 PVTPLL OC overlay" "info"
+	install -d "${SDCARD}/boot/overlay-user"
+	install -m 644 "${USERPATCHES_PATH}/packages/bsp/cx-yh/rk3576-opp-oc.dts" \
+		"${SDCARD}/boot/rk3576-opp-oc.dts"
+	dtc -@ -I dts -O dtb \
+		-o "${SDCARD}/boot/overlay-user/rk3576-opp-oc.dtbo" \
+		"${USERPATCHES_PATH}/packages/bsp/cx-yh/rk3576-opp-oc.dts"
+	chmod 644 "${SDCARD}/boot/overlay-user/rk3576-opp-oc.dtbo"
+}
