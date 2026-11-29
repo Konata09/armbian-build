@@ -1,0 +1,5 @@
+verbosity=7
+bootlogo=false
+console=serial
+extraargs=cma=256M mitigations=off
+docker_optimizations=off

@@ -1,0 +1,894 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * Device tree for CX-YH (FreePortal) RK3576 board.
+ *
+ * Derived from the stock Android 14 firmware DTB (based on Rockchip
+ * rk3576-test1-v10-rk628-hdmi2gvi) and verified hardware wiring:
+ *   - SoC: Rockchip RK3576 (4x Cortex-A72 + 4x Cortex-A53)
+ *   - RAM: 8 GB LPDDR5-6400 (Barycn JLC8GPB-SM6, 2736 MHz)
+ *   - Storage: 128 GB eMMC (HS400 Enhanced Strobe, CQE)
+ *   - PMIC: RK806S on I2C1 (0x23)
+ *   - MiniPCIe: PCIe0 (combphy0_ps), 3.3V via GPIO3_A4, PERST# via GPIO2_B1
+ *   - USB: USB3 OTG0 in SuperSpeed Host mode (usbdp_phy) + USB3 Host1 (combphy1_psu,
+ *          onboard CH334F 4-port USB2 hub, VBUS via GPIO2_D5)
+ *   - RTC: HYM8563 on I2C8 (0x51, IRQ on GPIO2_D3)
+ *   - Wireless: AP6256 (BCM43456) Wi-Fi on SDIO (WL_REG_ON GPIO1_C6, host-wake GPIO0_B0)
+ *               + Bluetooth on UART4 (reset GPIO1_C7, wake GPIO1_D4, host-wake GPIO0_B1)
+ *               (ported in DT, disabled in OS via /etc/modprobe.d/blacklist-cx-yh.conf)
+ *   - Audio: ES8388 on I2C3 (0x10) + SAI1 + TPA3113D2 amp (spk-con GPIO2_C6, hp-det GPIO0_D3)
+ *            (ported in DT, disabled in OS via /etc/modprobe.d/blacklist-cx-yh.conf)
+ *   - Display/GPU: HDMI -> RK628F (I2C8 0x50) -> 8-lane GVI/VBO 4K60 + PWM1_CH1 backlight
+ *                  and Mali GPU (ported accurately in DT, disabled for headless operation)
+ *   - Hardware codecs & AI: MPP (rkvdec2/rkvenc2/jpeg/iep2/vdpp), RGA2 x2, RKNPU enabled
+ *   - Serial: UART0 debug console (ttyS0 @ 1500000), UART1, UART4 (BT), UART5 (RS485 GPIO2_A2)
+ *   - Input: IR receiver (PWM0_CH0), ADC keys (SARADC ch1), GPIO BACK key (GPIO4_C7)
+ */
+
+/dts-v1/;
+
+#include <dt-bindings/display/media-bus-format.h>
+#include <dt-bindings/display/rockchip_vop.h>
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/rk-input.h>
+#include <dt-bindings/pinctrl/rockchip.h>
+#include <dt-bindings/pwm/pwm.h>
+#include "rk3576.dtsi"
+#include "rk3576-linux.dtsi"
+#include "rk3576-rk806.dtsi"
+#include "rk3576-evb-input-keymap.dtsi"
+
+/ {
+	model = "CX-YH RK3576";
+	compatible = "cxdz,cx-yh", "rockchip,rk3576";
+
+	aliases {
+		mmc0 = &sdhci;
+		mmc1 = &sdmmc;
+		mmc2 = &sdio;
+		rtc0 = &hym8563;
+	};
+
+	/* bootargs come from U-Boot (boot.scr); expose ttyS0 as stdout-path */
+	/delete-node/ chosen;
+	chosen {
+		stdout-path = "serial0:1500000n8";
+	};
+
+	adc_keys: adc-keys {
+		compatible = "adc-keys";
+		io-channels = <&saradc 1>;
+		io-channel-names = "buttons";
+		keyup-threshold-microvolt = <1800000>;
+		poll-interval = <100>;
+
+		vol-up-key {
+			label = "volume up";
+			linux,code = <KEY_VOLUMEUP>;
+			press-threshold-microvolt = <17000>;
+		};
+
+		vol-down-key {
+			label = "volume down";
+			linux,code = <KEY_VOLUMEDOWN>;
+			press-threshold-microvolt = <417000>;
+		};
+
+		menu-key {
+			label = "menu";
+			linux,code = <KEY_MENU>;
+			press-threshold-microvolt = <890000>;
+		};
+
+		back-key {
+			label = "back";
+			linux,code = <KEY_BACK>;
+			press-threshold-microvolt = <1235000>;
+		};
+	};
+
+	gpio_keys: gpio-keys {
+		compatible = "gpio-keys";
+		pinctrl-names = "default";
+		pinctrl-0 = <&back_key_pin>;
+		autorepeat;
+		status = "okay";
+
+		key-back {
+			label = "GPIO Key F12";
+			debounce-interval = <10>;
+			gpios = <&gpio4 RK_PC7 GPIO_ACTIVE_HIGH>;
+			linux,input-type = <EV_KEY>;
+			linux,code = <KEY_F12>;
+			linux,autorepeat;
+		};
+	};
+
+	/* Display backlight for RK628F VBO panel (ported, disabled for headless use) */
+	backlight: backlight {
+		compatible = "pwm-backlight";
+		pwms = <&pwm1_6ch_1 0 25000 0>;
+		brightness-levels = <
+			  0  20  20  21  21  22  22  23
+			 23  24  24  25  25  26  26  27
+			 27  28  28  29  29  30  30  31
+			 31  32  32  33  33  34  34  35
+			 35  36  36  37  37  38  38  39
+			 40  41  42  43  44  45  46  47
+			 48  49  50  51  52  53  54  55
+			 56  57  58  59  60  61  62  63
+			 64  65  66  67  68  69  70  71
+			 72  73  74  75  76  77  78  79
+			 80  81  82  83  84  85  86  87
+			 88  89  90  91  92  93  94  95
+			 96  97  98  99 100 101 102 103
+			104 105 106 107 108 109 110 111
+			112 113 114 115 116 117 118 119
+			120 121 122 123 124 125 126 127
+			128 129 130 131 132 133 134 135
+			136 137 138 139 140 141 142 143
+			144 145 146 147 148 149 150 151
+			152 153 154 155 156 157 158 159
+			160 161 162 163 164 165 166 167
+			168 169 170 171 172 173 174 175
+			176 177 178 179 180 181 182 183
+			184 185 186 187 188 189 190 191
+			192 193 194 195 196 197 198 199
+			200 201 202 203 204 205 206 207
+			208 209 210 211 212 213 214 215
+			216 217 218 219 220 221 222 223
+			224 225 226 227 228 229 230 231
+			232 233 234 235 236 237 238 239
+			240 241 242 243 244 245 246 247
+			248 249 250 251 252 253 254 255
+		>;
+		default-brightness-level = <200>;
+		enable-gpios = <&gpio0 RK_PB4 GPIO_ACTIVE_HIGH>;
+		status = "disabled";
+	};
+
+	/* Onboard ES8388 + TPA3113D2 audio (modules blacklisted in OS by default) */
+	es8388_sound: es8388-sound {
+		compatible = "rockchip,multicodecs-card";
+		rockchip,card-name = "rockchip-es8388";
+		hp-det-gpio = <&gpio0 RK_PD3 GPIO_ACTIVE_LOW>;
+		spk-con-gpio = <&gpio2 RK_PC6 GPIO_ACTIVE_HIGH>;
+		io-channels = <&saradc 3>;
+		io-channel-names = "adc-detect";
+		keyup-threshold-microvolt = <1800000>;
+		poll-interval = <100>;
+		rockchip,pre-power-on-delay-ms = <30>;
+		rockchip,post-power-down-delay-ms = <40>;
+		rockchip,format = "i2s";
+		rockchip,mclk-fs = <256>;
+		rockchip,cpu = <&sai1>;
+		rockchip,codec = <&es8388>;
+		rockchip,audio-routing =
+			"Headphone", "LOUT1",
+			"Headphone", "ROUT1",
+			"Speaker", "LOUT2",
+			"Speaker", "ROUT2",
+			"Headphone", "Headphone Power",
+			"Headphone", "Headphone Power",
+			"Speaker", "Speaker Power",
+			"Speaker", "Speaker Power",
+			"LINPUT1", "Main Mic",
+			"LINPUT2", "Main Mic",
+			"RINPUT1", "Headset Mic",
+			"RINPUT2", "Headset Mic";
+		pinctrl-names = "default";
+		pinctrl-0 = <&hp_det>;
+		status = "okay";
+
+		play-pause-key {
+			label = "playpause";
+			linux,code = <KEY_PLAYPAUSE>;
+			press-threshold-microvolt = <2000>;
+		};
+	};
+
+	sdio_pwrseq: sdio-pwrseq {
+		compatible = "mmc-pwrseq-simple";
+		pinctrl-names = "default";
+		pinctrl-0 = <&wifi_poweren_gpio>;
+		post-power-on-delay-ms = <200>;
+		reset-gpios = <&gpio1 RK_PC6 GPIO_ACTIVE_LOW>;
+	};
+
+	/*
+	 * MiniPCIe slot 4G modem GPIO control from stock Android DT.
+	 * Disabled here because the MiniPCIe slot is wired for PCIe0
+	 * (3.3V power GPIO3_A4 via vcc3v3_minipcie, PERST# GPIO2_B1).
+	 */
+	rk_modem: rk-modem {
+		compatible = "4g-modem-platdata";
+		pinctrl-names = "default";
+		pinctrl-0 = <&lte_vbat &lte_power_en &lte_reset>;
+		4G,vbat-gpio = <&gpio3 RK_PA4 GPIO_ACTIVE_HIGH>;
+		4G,power-gpio = <&gpio2 RK_PA7 GPIO_ACTIVE_LOW>;
+		4G,reset-gpio = <&gpio2 RK_PB1 GPIO_ACTIVE_LOW>;
+		status = "disabled";
+	};
+
+	vcc12v_dcin: vcc12v-dcin {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc12v_dcin";
+		regulator-always-on;
+		regulator-boot-on;
+		regulator-min-microvolt = <12000000>;
+		regulator-max-microvolt = <12000000>;
+	};
+
+	vcc_sys: vcc5v0-sys {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc_sys";
+		regulator-always-on;
+		regulator-boot-on;
+		regulator-min-microvolt = <5000000>;
+		regulator-max-microvolt = <5000000>;
+		vin-supply = <&vcc12v_dcin>;
+	};
+
+	vcc5v0_device: vcc5v0-device {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc5v0_device";
+		regulator-always-on;
+		regulator-boot-on;
+		regulator-min-microvolt = <5000000>;
+		regulator-max-microvolt = <5000000>;
+		vin-supply = <&vcc12v_dcin>;
+	};
+
+	vcc5v0_host: vcc5v0-host {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc5v0_host";
+		regulator-boot-on;
+		regulator-always-on;
+		regulator-min-microvolt = <5000000>;
+		regulator-max-microvolt = <5000000>;
+		enable-active-high;
+		gpio = <&gpio2 RK_PD5 GPIO_ACTIVE_HIGH>;
+		vin-supply = <&vcc5v0_device>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&usb_host_pwren>;
+	};
+
+	vcc_2v0_pldo_s3: vcc-2v0-pldo-s3 {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc_2v0_pldo_s3";
+		regulator-boot-on;
+		regulator-always-on;
+		regulator-min-microvolt = <2000000>;
+		regulator-max-microvolt = <2000000>;
+		vin-supply = <&vcc_sys>;
+	};
+
+	vcc_1v1_nldo_s3: vcc-1v1-nldo-s3 {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc_1v1_nldo_s3";
+		regulator-boot-on;
+		regulator-always-on;
+		regulator-min-microvolt = <1100000>;
+		regulator-max-microvolt = <1100000>;
+		vin-supply = <&vcc_sys>;
+	};
+
+	vcc3v3_rtc_s5: vcc3v3-rtc-s5 {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc3v3_rtc_s5";
+		regulator-boot-on;
+		regulator-always-on;
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		vin-supply = <&vcc_sys>;
+	};
+
+	vcc_1v8_s0: vcc-1v8-s0 {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc_1v8_s0";
+		regulator-boot-on;
+		regulator-always-on;
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+		vin-supply = <&vcc_1v8_s3>;
+	};
+
+	vcc_3v3_s0: vcc-3v3-s0 {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc_3v3_s0";
+		regulator-boot-on;
+		regulator-always-on;
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		vin-supply = <&vcc_3v3_s3>;
+	};
+
+	vcc3v3_minipcie: vcc3v3-minipcie {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc3v3_minipcie";
+		regulator-boot-on;
+		regulator-always-on;
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		enable-active-high;
+		gpio = <&gpio3 RK_PA4 GPIO_ACTIVE_HIGH>;
+		startup-delay-us = <5000>;
+		vin-supply = <&vcc_sys>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&lte_vbat>;
+	};
+};
+
+/* CPU / Bus / Thermal / Crypto / Watchdog */
+&bus_a72 {
+	bus-supply = <&vdd_logic_s0>;
+	pvtm-supply = <&vdd_logic_s0>;
+	status = "okay";
+};
+
+&cpu_l0 {
+	cpu-supply = <&vdd_cpu_lit_s0>;
+};
+
+&cpu_b0 {
+	cpu-supply = <&vdd_cpu_big_s0>;
+};
+
+&crypto {
+	status = "okay";
+};
+
+&saradc {
+	vref-supply = <&vcca_1v8_s0>;
+	status = "okay";
+};
+
+&tsadc {
+	status = "okay";
+};
+
+&wdt {
+	status = "okay";
+};
+
+/*
+ * rk3576.dtsi omits rockchip,supported-hw on dmc_opp_table even though every
+ * child OPP carries opp-supported-hw; add it (matching stock Android DT) so
+ * rockchip-dmc probes cleanly. Keep LPDDR5 at full 2736 MHz like stock Android.
+ */
+&dmc_opp_table {
+	rockchip,supported-hw;
+};
+
+&dmc {
+	status = "okay";
+	center-supply = <&vdd_ddr_s0>;
+	mem-supply = <&vdd_logic_s0>;
+	system-status-level = <
+		SYS_STATUS_NORMAL	DMC_FREQ_LEVEL_HIGH
+	>;
+	auto-freq-en = <0>;
+};
+
+/* Mainline U-Boot loads BL31 only (no OP-TEE BL32) */
+&optee {
+	status = "disabled";
+};
+
+/* Hardware video codecs (MPP), 2D (RGA2/IEP/VDPP), and NPU */
+&mpp_srv {
+	status = "okay";
+};
+
+&rkvdec {
+	status = "okay";
+};
+
+&rkvdec_mmu {
+	status = "okay";
+};
+
+&rkvenc_ccu {
+	status = "okay";
+};
+
+&rkvenc0 {
+	status = "okay";
+};
+
+&rkvenc0_mmu {
+	status = "okay";
+};
+
+&rkvenc1 {
+	status = "okay";
+};
+
+&rkvenc1_mmu {
+	status = "okay";
+};
+
+&jpegd {
+	status = "okay";
+};
+
+&jpege {
+	status = "okay";
+};
+
+&jpeg_mmu {
+	status = "okay";
+};
+
+&iep {
+	status = "okay";
+};
+
+&iep_mmu {
+	status = "okay";
+};
+
+&vdpp {
+	status = "okay";
+};
+
+&rga2_core0 {
+	status = "okay";
+};
+
+&rga2_core0_mmu {
+	status = "okay";
+};
+
+&rga2_core1 {
+	status = "okay";
+};
+
+&rga2_core1_mmu {
+	status = "okay";
+};
+
+&rknpu {
+	rknpu-supply = <&vdd_npu_s0>;
+	status = "okay";
+};
+
+&rknpu_mmu {
+	status = "okay";
+};
+
+/* GPU & Display pipeline (HDMI -> RK628F 8-lane GVI/VBO 4K60): ported but disabled */
+&gpu {
+	mali-supply = <&vdd_gpu_s0>;
+	status = "disabled";
+};
+
+&drm_logo {
+	status = "disabled";
+};
+
+&drm_cubic_lut {
+	status = "disabled";
+};
+
+&display_subsystem {
+	status = "disabled";
+};
+
+&vop {
+	vop-supply = <&vdd_logic_s0>;
+	status = "disabled";
+};
+
+&vop_mmu {
+	status = "disabled";
+};
+
+&vp0 {
+	status = "disabled";
+};
+
+&hdptxphy {
+	status = "disabled";
+};
+
+&hdmi {
+	enable-gpios = <&gpio0 RK_PC6 GPIO_ACTIVE_HIGH>;
+	force-bus-format = <MEDIA_BUS_FMT_RGB888_1X24>;
+	force-output;
+	status = "disabled";
+
+	force_timing {
+		clock-frequency = <594000000>;
+		hactive = <3840>;
+		vactive = <2160>;
+		hback-porch = <296>;
+		hfront-porch = <176>;
+		vback-porch = <72>;
+		vfront-porch = <8>;
+		hsync-len = <88>;
+		vsync-len = <10>;
+		hsync-active = <1>;
+		vsync-active = <1>;
+		de-active = <0>;
+		pixelclk-active = <0>;
+	};
+};
+
+&hdmi_in_vp0 {
+	status = "disabled";
+};
+
+&route_hdmi {
+	connect = <&vp0_out_hdmi>;
+	bridge = <&i2c8_rk628>;
+	force-bus-format = <MEDIA_BUS_FMT_RGB888_1X24>;
+	force-output;
+	status = "disabled";
+
+	force_timing {
+		clock-frequency = <594000000>;
+		hactive = <3840>;
+		vactive = <2160>;
+		hback-porch = <296>;
+		hfront-porch = <176>;
+		vback-porch = <72>;
+		vfront-porch = <8>;
+		hsync-len = <88>;
+		vsync-len = <10>;
+		hsync-active = <1>;
+		vsync-active = <1>;
+		de-active = <0>;
+		pixelclk-active = <0>;
+	};
+};
+
+&pwm1_6ch_1 {
+	pinctrl-0 = <&pwm1m0_ch1>;
+	status = "disabled";
+};
+
+/* No onboard GMAC Ethernet PHY */
+&gmac0 {
+	status = "disabled";
+};
+
+&gmac1 {
+	status = "disabled";
+};
+
+/* MiniPCIe slot (PCIe0 on combphy0_ps) */
+&combphy0_ps {
+	status = "okay";
+};
+
+&pcie0 {
+	reset-gpios = <&gpio2 RK_PB1 GPIO_ACTIVE_HIGH>;
+	vpcie3v3-supply = <&vcc3v3_minipcie>;
+	status = "okay";
+};
+
+/* combphy1_psu is dedicated to USB3 Host1 */
+&pcie1 {
+	status = "disabled";
+};
+
+/* USB3 OTG0 configured as SuperSpeed Host (supports USB 2.5G NIC, etc.) */
+&u2phy0 {
+	status = "okay";
+};
+
+&u2phy0_otg {
+	rockchip,dis-u2-susphy;
+	status = "okay";
+};
+
+&usbdp_phy {
+	status = "okay";
+};
+
+&usb_drd0_dwc3 {
+	dr_mode = "host";
+	status = "okay";
+};
+
+/* USB3 Host1 + onboard QinHeng 4-port USB 2.0 hub */
+&u2phy1 {
+	status = "okay";
+};
+
+&u2phy1_otg {
+	phy-supply = <&vcc5v0_host>;
+	status = "okay";
+};
+
+&combphy1_psu {
+	status = "okay";
+};
+
+&usb_drd1_dwc3 {
+	dr_mode = "host";
+	status = "okay";
+};
+
+/* Storage: 128 GB eMMC (no SD card slot, no UFS populated) */
+&sdhci {
+	bus-width = <8>;
+	no-sdio;
+	no-sd;
+	non-removable;
+	max-frequency = <200000000>;
+	mmc-hs400-1_8v;
+	mmc-hs400-enhanced-strobe;
+	full-pwr-cycle-in-suspend;
+	status = "okay";
+};
+
+&sdmmc {
+	status = "disabled";
+};
+
+&ufs {
+	reset-gpios = <&gpio4 RK_PD0 GPIO_ACTIVE_HIGH>;
+	status = "disabled";
+};
+
+/* AP6256 (BCM43456) Wi-Fi on SDIO (brcmfmac blacklisted in OS by default) */
+&sdio {
+	#address-cells = <1>;
+	#size-cells = <0>;
+	max-frequency = <200000000>;
+	no-sd;
+	no-mmc;
+	bus-width = <4>;
+	disable-wp;
+	cap-sd-highspeed;
+	cap-sdio-irq;
+	keep-power-in-suspend;
+	mmc-pwrseq = <&sdio_pwrseq>;
+	non-removable;
+	pinctrl-names = "default";
+	pinctrl-0 = <&sdmmc1m0_bus4 &sdmmc1m0_clk &sdmmc1m0_cmd>;
+	sd-uhs-sdr104;
+	status = "okay";
+
+	brcmf: wifi@1 {
+		compatible = "brcm,bcm4329-fmac";
+		reg = <1>;
+		interrupt-parent = <&gpio0>;
+		interrupts = <RK_PB0 IRQ_TYPE_LEVEL_HIGH>;
+		interrupt-names = "host-wake";
+		pinctrl-names = "default";
+		pinctrl-0 = <&wifi_host_wake_irq>;
+	};
+};
+
+/* I2C buses */
+&i2c0 {
+	pinctrl-0 = <&i2c0m1_xfer>;
+	status = "okay";
+};
+
+/* i2c2m0_xfer shares GPIO0_B7/GPIO0_C0 with uart1m0_xfer; unused on CX-YH */
+&i2c2 {
+	status = "disabled";
+};
+
+&i2c3 {
+	pinctrl-0 = <&i2c3m0_xfer>;
+	status = "okay";
+
+	es8388: es8388@10 {
+		compatible = "everest,es8323";
+		reg = <0x10>;
+		#sound-dai-cells = <0>;
+		clocks = <&mclkout_sai1>;
+		clock-names = "mclk";
+		assigned-clocks = <&mclkout_sai1>;
+		assigned-clock-rates = <12288000>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&sai1m0_mclk>;
+		status = "okay";
+	};
+};
+
+&i2c8 {
+	clock-frequency = <400000>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c8m3_xfer>;
+	status = "okay";
+
+	/* RK628F HDMI -> 8-lane GVI/VBO 4K60 bridge (ported, disabled for headless use) */
+	i2c8_rk628: rk628@50 {
+		compatible = "rockchip,rk628";
+		reg = <0x50>;
+		interrupt-parent = <&gpio3>;
+		interrupts = <RK_PC6 IRQ_TYPE_LEVEL_HIGH>;
+		enable-gpios = <&gpio2 RK_PD1 GPIO_ACTIVE_HIGH>;
+		reset-gpios = <&gpio3 RK_PC5 GPIO_ACTIVE_LOW>;
+		#sound-dai-cells = <0>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&rk628_reset>;
+		panel-backlight = <&backlight>;
+		rk628-hdmi-in;
+		status = "disabled";
+
+		rk628-gvi-out {
+			bus-format = "rgb888";
+			gvi,lanes = <8>;
+			rockchip,division-mode;
+			status = "okay";
+		};
+
+		display-timings {
+			src-timing {
+				clock-frequency = <594000000>;
+				hactive = <3840>;
+				vactive = <2160>;
+				hback-porch = <296>;
+				hfront-porch = <176>;
+				vback-porch = <72>;
+				vfront-porch = <8>;
+				hsync-len = <88>;
+				vsync-len = <10>;
+				hsync-active = <1>;
+				vsync-active = <1>;
+				de-active = <0>;
+				pixelclk-active = <0>;
+			};
+
+			dst-timing {
+				clock-frequency = <594000000>;
+				hactive = <3840>;
+				vactive = <2160>;
+				hback-porch = <296>;
+				hfront-porch = <176>;
+				vback-porch = <72>;
+				vfront-porch = <8>;
+				hsync-len = <88>;
+				vsync-len = <10>;
+				hsync-active = <1>;
+				vsync-active = <1>;
+				de-active = <0>;
+				pixelclk-active = <0>;
+			};
+		};
+	};
+
+	hym8563: hym8563@51 {
+		compatible = "haoyu,hym8563";
+		reg = <0x51>;
+		#clock-cells = <0>;
+		clock-frequency = <32768>;
+		clock-output-names = "hym8563";
+		pinctrl-names = "default";
+		pinctrl-0 = <&hym8563_int>;
+		interrupt-parent = <&gpio2>;
+		interrupts = <RK_PD3 IRQ_TYPE_LEVEL_LOW>;
+		wakeup-source;
+		status = "okay";
+	};
+};
+
+/* Audio DAI interfaces (modules blacklisted in OS by default) */
+&sai1 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&sai1m0_lrck &sai1m0_sclk &sai1m0_sdi0 &sai1m0_sdo2>;
+	rockchip,sai-tx-route = <2 1 0 3>;
+	status = "okay";
+};
+
+&spdif_tx3 {
+	status = "okay";
+};
+
+/* Debug console on UART0 (ttyS0 @ 1500000) instead of FIQ debugger */
+&fiq_debugger {
+	status = "disabled";
+};
+
+&uart0 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&uart0m0_xfer>;
+	status = "okay";
+};
+
+&uart1 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&uart1m0_xfer>;
+	status = "okay";
+};
+
+/* AP6256 Bluetooth (BCM4345C5) on UART4 (hci_uart blacklisted in OS by default) */
+&uart4 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&uart4m1_xfer &uart4m1_ctsn &uart4m1_rtsn>;
+	uart-has-rtscts;
+	status = "okay";
+
+	bluetooth {
+		compatible = "brcm,bcm4345c5";
+		max-speed = <1500000>;
+		shutdown-gpios = <&gpio1 RK_PC7 GPIO_ACTIVE_HIGH>;
+		device-wakeup-gpios = <&gpio1 RK_PD4 GPIO_ACTIVE_HIGH>;
+		host-wakeup-gpios = <&gpio0 RK_PB1 GPIO_ACTIVE_HIGH>;
+		vbat-supply = <&vcc_3v3_s0>;
+		vddio-supply = <&vcc_1v8_s0>;
+	};
+};
+
+/* RS485 UART5 (direction/reset pin on GPIO2_A2) */
+&uart5 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&uart5m2_xfer &rs485_rst>;
+	rs485-gpios = <&gpio2 RK_PA2 GPIO_ACTIVE_HIGH>;
+	status = "okay";
+};
+
+&rockchip_suspend {
+	status = "okay";
+	rockchip,sleep-debug-en = <1>;
+	rockchip,sleep-io-ret-config = <RKPM_VCCIO3_RET_EN>;
+	rockchip,regulator-on-before-mem = <&vdd_npu_s0>;
+};
+
+&pinctrl {
+	gpio-keys {
+		back_key_pin: back-key-pin {
+			rockchip,pins = <4 RK_PC7 RK_FUNC_GPIO &pcfg_pull_down>;
+		};
+	};
+
+	headphone {
+		hp_det: hp-det {
+			rockchip,pins = <0 RK_PD3 RK_FUNC_GPIO &pcfg_pull_up>;
+		};
+	};
+
+	hym8563 {
+		hym8563_int: hym8563-int {
+			rockchip,pins = <2 RK_PD3 RK_FUNC_GPIO &pcfg_pull_up>;
+		};
+	};
+
+	rk-modem {
+		lte_vbat: lte-vbat {
+			rockchip,pins = <3 RK_PA4 RK_FUNC_GPIO &pcfg_pull_up>;
+		};
+
+		lte_power_en: lte-power-en {
+			rockchip,pins = <2 RK_PA7 RK_FUNC_GPIO &pcfg_pull_down>;
+		};
+
+		lte_reset: lte-reset {
+			rockchip,pins = <2 RK_PB1 RK_FUNC_GPIO &pcfg_pull_down>;
+		};
+	};
+
+	rk628 {
+		rk628_reset: rk628-reset {
+			rockchip,pins = <3 RK_PC5 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+	};
+
+	rs485 {
+		rs485_rst: rs485-rst {
+			rockchip,pins = <2 RK_PA2 RK_FUNC_GPIO &pcfg_pull_down>;
+		};
+	};
+
+	usb {
+		usb_host_pwren: usb-host-pwren {
+			rockchip,pins = <2 RK_PD5 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+	};
+
+	wireless-wlan {
+		wifi_host_wake_irq: wifi-host-wake-irq {
+			rockchip,pins = <0 RK_PB0 RK_FUNC_GPIO &pcfg_pull_down>;
+		};
+
+		wifi_poweren_gpio: wifi-poweren-gpio {
+			rockchip,pins = <1 RK_PC6 RK_FUNC_GPIO &pcfg_pull_up>;
+		};
+	};
+};
