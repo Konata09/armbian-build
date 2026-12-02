@@ -1,0 +1,29 @@
+diff --git a/drivers/firmware/efi/efi-init.c b/drivers/firmware/efi/efi-init.c
+index 0d402924d723..1005761069ab 100644
+--- a/drivers/firmware/efi/efi-init.c
++++ b/drivers/firmware/efi/efi-init.c
+@@ -79,13 +79,20 @@ static void __init init_screen_info(void)
+ 		memset(si, 0, sizeof(*si));
+ 		early_memunmap(si, sizeof(*si));
+ 
+-		if (memblock_is_map_memory(screen_info.lfb_base))
+-			memblock_mark_nomap(screen_info.lfb_base,
+-					    screen_info.lfb_size);
+-
+ 		if (IS_ENABLED(CONFIG_EFI_EARLYCON))
+ 			efi_earlycon_reprobe();
+ 	}
++
++	if (screen_info.orig_video_isVGA == VIDEO_TYPE_EFI &&
++	    screen_info.lfb_size) {
++		u64 lfb_base = screen_info.lfb_base;
++
++		if (screen_info.capabilities & VIDEO_CAPABILITY_64BIT_BASE)
++			lfb_base |= (u64)screen_info.ext_lfb_base << 32;
++
++		if (memblock_is_map_memory(lfb_base))
++			memblock_mark_nomap(lfb_base, screen_info.lfb_size);
++	}
+ }
+ 
+ static int __init uefi_init(u64 efi_system_table)

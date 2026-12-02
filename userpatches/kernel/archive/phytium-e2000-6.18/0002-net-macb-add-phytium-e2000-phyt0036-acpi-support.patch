@@ -1,0 +1,529 @@
+diff --git a/drivers/net/ethernet/cadence/macb.h b/drivers/net/ethernet/cadence/macb.h
+index a6602aae3f9d..bcd5b7ef6a35 100644
+--- a/drivers/net/ethernet/cadence/macb.h
++++ b/drivers/net/ethernet/cadence/macb.h
+@@ -86,6 +86,7 @@
+ #define GEM_PBUFRXCUT		0x0044 /* RX Partial Store and Forward */
+ #define GEM_JML			0x0048 /* Jumbo Max Length */
+ #define GEM_HS_MAC_CONFIG	0x0050 /* GEM high speed config */
++#define GEM_AXI_PIPE		0x0054 /* Axi max pipeline register */
+ #define GEM_HRB			0x0080 /* Hash Bottom */
+ #define GEM_HRT			0x0084 /* Hash Top */
+ #define GEM_SA1B		0x0088 /* Specific1 Bottom */
+@@ -230,6 +231,32 @@
+ #define GEM_ENST_ON_TIME(hw_q)		(0x0820 + ((hw_q) << 2))
+ #define GEM_ENST_OFF_TIME(hw_q)		(0x0840 + ((hw_q) << 2))
+ 
++/* Phytium GEM clock mux registers */
++#define GEM_SRC_SEL_LN			0x1C04
++#define GEM_DIV_SEL0_LN			0x1C08
++#define GEM_DIV_SEL1_LN			0x1C0C
++#define GEM_PMA_XCVR_POWER_STATE	0x1C10
++#define GEM_SPEED_MODE			0x1C14
++#define GEM_MII_SELECT			0x1C18
++#define GEM_SEL_MII_ON_RGMII		0x1C1C
++#define GEM_TX_CLK_SEL0			0x1C20
++#define GEM_TX_CLK_SEL1			0x1C24
++#define GEM_TX_CLK_SEL2			0x1C28
++#define GEM_TX_CLK_SEL3			0x1C2C
++#define GEM_RX_CLK_SEL0			0x1C30
++#define GEM_RX_CLK_SEL1			0x1C34
++#define GEM_CLK_250M_DIV10_DIV100_SEL	0x1C38
++#define GEM_TX_CLK_SEL5			0x1C3C
++#define GEM_TX_CLK_SEL6			0x1C40
++#define GEM_RX_CLK_SEL4			0x1C44
++#define GEM_RX_CLK_SEL5			0x1C48
++#define GEM_TX_CLK_SEL3_0		0x1C70
++#define GEM_TX_CLK_SEL4_0		0x1C74
++#define GEM_RX_CLK_SEL3_0		0x1C78
++#define GEM_RX_CLK_SEL4_0		0x1C7C
++#define GEM_RGMII_TX_CLK_SEL0		0x1C80
++#define GEM_RGMII_TX_CLK_SEL1		0x1C84
++
+ /* Bitfields in ENST_CONTROL */
+ #define GEM_ENST_DISABLE_QUEUE_OFFSET	16
+ 
+@@ -769,6 +796,7 @@
+ #define MACB_CAPS_NEED_TSUCLK			0x00000400
+ #define MACB_CAPS_QUEUE_DISABLE			0x00000800
+ #define MACB_CAPS_QBV				0x00001000
++#define MACB_CAPS_SEL_CLK			0x00002000
+ #define MACB_CAPS_PCS				0x01000000
+ #define MACB_CAPS_HIGH_SPEED			0x02000000
+ #define MACB_CAPS_CLK_HW_CHG			0x04000000
+@@ -1228,6 +1256,7 @@ struct macb_config {
+ 	unsigned int		max_tx_length;
+ 	int	jumbo_max_len;
+ 	const struct macb_usrio_config *usrio;
++	void (*sel_clk_hw)(struct macb *bp, int speed);
+ };
+ 
+ struct tsu_incr {
+@@ -1373,6 +1402,8 @@ struct macb {
+ 
+ 	struct macb_pm_data pm_data;
+ 	const struct macb_usrio_config *usrio;
++
++	void (*sel_clk_hw)(struct macb *bp, int speed);
+ };
+ 
+ #ifdef CONFIG_MACB_USE_HWSTAMP
+diff --git a/drivers/net/ethernet/cadence/macb_main.c b/drivers/net/ethernet/cadence/macb_main.c
+index 1eaf9be48315..9f0b83fe3501 100644
+--- a/drivers/net/ethernet/cadence/macb_main.c
++++ b/drivers/net/ethernet/cadence/macb_main.c
+@@ -6,7 +6,9 @@
+  */
+ 
+ #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
++#include <linux/acpi.h>
+ #include <linux/circ_buf.h>
++#include <linux/property.h>
+ #include <linux/clk-provider.h>
+ #include <linux/clk.h>
+ #include <linux/crc32.h>
+@@ -83,6 +85,10 @@ struct sifive_fu540_macb_mgmt {
+ 
+ #define MACB_WOL_ENABLED		BIT(0)
+ 
++#define HS_SPEED_100M			0
++#define HS_SPEED_1000M			1
++#define HS_SPEED_2500M			2
++#define HS_SPEED_5000M			3
+ #define HS_SPEED_10000M			4
+ #define MACB_SERDES_RATE_10G		1
+ 
+@@ -797,6 +803,148 @@ static void gem_shuffle_tx_rings(struct macb *bp)
+ 		gem_shuffle_tx_one_ring(queue);
+ }
+ 
++static void phytium_gem1p0_sel_clk(struct macb *bp, int speed)
++{
++	if (bp->phy_interface == PHY_INTERFACE_MODE_10GBASER ||
++	    bp->phy_interface == PHY_INTERFACE_MODE_USXGMII) {
++		gem_writel(bp, SRC_SEL_LN, 0x1); /* 0x1c04 */
++		if (speed == SPEED_5000) {
++			gem_writel(bp, DIV_SEL0_LN, 0x8); /* 0x1c08 */
++			gem_writel(bp, DIV_SEL1_LN, 0x2); /* 0x1c0c */
++			gem_writel(bp, PMA_XCVR_POWER_STATE, 0x0); /* 0x1c10 */
++		} else {
++			gem_writel(bp, DIV_SEL0_LN, 0x4); /* 0x1c08 */
++			gem_writel(bp, DIV_SEL1_LN, 0x1); /* 0x1c0c */
++			gem_writel(bp, PMA_XCVR_POWER_STATE, 0x1); /* 0x1c10 */
++		}
++	} else if (bp->phy_interface == PHY_INTERFACE_MODE_5GBASER) {
++		gem_writel(bp, SRC_SEL_LN, 0x1); /* 0x1c04 */
++		gem_writel(bp, DIV_SEL0_LN, 0x8); /* 0x1c08 */
++		gem_writel(bp, DIV_SEL1_LN, 0x2); /* 0x1c0c */
++		gem_writel(bp, PMA_XCVR_POWER_STATE, 0x0); /* 0x1c10 */
++	} else if (bp->phy_interface == PHY_INTERFACE_MODE_2500BASEX) {
++		gem_writel(bp, SRC_SEL_LN, 0x1); /* 0x1c04 */
++		gem_writel(bp, DIV_SEL0_LN, 0x1); /* 0x1c08 */
++		gem_writel(bp, DIV_SEL1_LN, 0x2); /* 0x1c0c */
++		gem_writel(bp, PMA_XCVR_POWER_STATE, 0x1); /* 0x1c10 */
++		gem_writel(bp, TX_CLK_SEL0, 0x0); /* 0x1c20 */
++		gem_writel(bp, TX_CLK_SEL1, 0x1); /* 0x1c24 */
++		gem_writel(bp, TX_CLK_SEL2, 0x1); /* 0x1c28 */
++		gem_writel(bp, TX_CLK_SEL3, 0x1); /* 0x1c2c */
++		gem_writel(bp, RX_CLK_SEL0, 0x1); /* 0x1c30 */
++		gem_writel(bp, RX_CLK_SEL1, 0x0); /* 0x1c34 */
++		gem_writel(bp, TX_CLK_SEL3_0, 0x0); /* 0x1c70 */
++		gem_writel(bp, TX_CLK_SEL4_0, 0x0); /* 0x1c74 */
++		gem_writel(bp, RX_CLK_SEL3_0, 0x0); /* 0x1c78 */
++		gem_writel(bp, RX_CLK_SEL4_0, 0x0); /* 0x1c7c */
++	} else if (bp->phy_interface == PHY_INTERFACE_MODE_SGMII) {
++		if (speed == SPEED_2500) {
++			gem_writel(bp, DIV_SEL0_LN, 0x1);
++			gem_writel(bp, DIV_SEL1_LN, 0x2);
++			gem_writel(bp, PMA_XCVR_POWER_STATE, 0x1);
++			gem_writel(bp, TX_CLK_SEL0, 0x0);
++			gem_writel(bp, TX_CLK_SEL1, 0x1);
++			gem_writel(bp, TX_CLK_SEL2, 0x1);
++			gem_writel(bp, TX_CLK_SEL3, 0x1);
++			gem_writel(bp, RX_CLK_SEL0, 0x1);
++			gem_writel(bp, RX_CLK_SEL1, 0x0);
++			gem_writel(bp, TX_CLK_SEL3_0, 0x0);
++			gem_writel(bp, TX_CLK_SEL4_0, 0x0);
++			gem_writel(bp, RX_CLK_SEL3_0, 0x0);
++			gem_writel(bp, RX_CLK_SEL4_0, 0x0);
++		} else if (speed == SPEED_1000) {
++			gem_writel(bp, SRC_SEL_LN, 0x1);
++			gem_writel(bp, DIV_SEL0_LN, 0x4);
++			gem_writel(bp, DIV_SEL1_LN, 0x8);
++			gem_writel(bp, PMA_XCVR_POWER_STATE, 0x1);
++			gem_writel(bp, TX_CLK_SEL0, 0x0);
++			gem_writel(bp, TX_CLK_SEL1, 0x0);
++			gem_writel(bp, TX_CLK_SEL2, 0x0);
++			gem_writel(bp, TX_CLK_SEL3, 0x1);
++			gem_writel(bp, RX_CLK_SEL0, 0x1);
++			gem_writel(bp, RX_CLK_SEL1, 0x0);
++			gem_writel(bp, TX_CLK_SEL3_0, 0x0);
++			gem_writel(bp, TX_CLK_SEL4_0, 0x0);
++			gem_writel(bp, RX_CLK_SEL3_0, 0x0);
++			gem_writel(bp, RX_CLK_SEL4_0, 0x0);
++		} else if (speed == SPEED_100 || speed == SPEED_10) {
++			gem_writel(bp, SRC_SEL_LN, 0x1);
++			gem_writel(bp, DIV_SEL0_LN, 0x4);
++			gem_writel(bp, DIV_SEL1_LN, 0x8);
++			gem_writel(bp, PMA_XCVR_POWER_STATE, 0x1);
++			gem_writel(bp, TX_CLK_SEL0, 0x0);
++			gem_writel(bp, TX_CLK_SEL1, 0x0);
++			gem_writel(bp, TX_CLK_SEL2, 0x1);
++			gem_writel(bp, TX_CLK_SEL3, 0x1);
++			gem_writel(bp, RX_CLK_SEL0, 0x1);
++			gem_writel(bp, RX_CLK_SEL1, 0x0);
++			gem_writel(bp, TX_CLK_SEL3_0, 0x1);
++			gem_writel(bp, TX_CLK_SEL4_0, 0x0);
++			gem_writel(bp, RX_CLK_SEL3_0, 0x0);
++			gem_writel(bp, RX_CLK_SEL4_0, 0x1);
++		}
++	} else if (phy_interface_mode_is_rgmii(bp->phy_interface)) {
++		if (speed == SPEED_1000) {
++			gem_writel(bp, MII_SELECT, 0x1); /* 0x1c18 */
++			gem_writel(bp, SEL_MII_ON_RGMII, 0x0); /* 0x1c1c */
++			gem_writel(bp, TX_CLK_SEL0, 0x0); /* 0x1c20 */
++			gem_writel(bp, TX_CLK_SEL1, 0x1); /* 0x1c24 */
++			gem_writel(bp, TX_CLK_SEL2, 0x0); /* 0x1c28 */
++			gem_writel(bp, TX_CLK_SEL3, 0x0); /* 0x1c2c */
++			gem_writel(bp, RX_CLK_SEL0, 0x0); /* 0x1c30 */
++			gem_writel(bp, RX_CLK_SEL1, 0x1); /* 0x1c34 */
++			gem_writel(bp, CLK_250M_DIV10_DIV100_SEL, 0x0); /* 0x1c38 */
++			gem_writel(bp, RX_CLK_SEL5, 0x1); /* 0x1c48 */
++			gem_writel(bp, RGMII_TX_CLK_SEL0, 0x1); /* 0x1c80 */
++			gem_writel(bp, RGMII_TX_CLK_SEL1, 0x0); /* 0x1c84 */
++		} else if (speed == SPEED_100) {
++			gem_writel(bp, MII_SELECT, 0x1); /* 0x1c18 */
++			gem_writel(bp, SEL_MII_ON_RGMII, 0x0); /* 0x1c1c */
++			gem_writel(bp, TX_CLK_SEL0, 0x0); /* 0x1c20 */
++			gem_writel(bp, TX_CLK_SEL1, 0x1); /* 0x1c24 */
++			gem_writel(bp, TX_CLK_SEL2, 0x0); /* 0x1c28 */
++			gem_writel(bp, TX_CLK_SEL3, 0x0); /* 0x1c2c */
++			gem_writel(bp, RX_CLK_SEL0, 0x0); /* 0x1c30 */
++			gem_writel(bp, RX_CLK_SEL1, 0x1); /* 0x1c34 */
++			gem_writel(bp, CLK_250M_DIV10_DIV100_SEL, 0x0); /* 0x1c38 */
++			gem_writel(bp, RX_CLK_SEL5, 0x1); /* 0x1c48 */
++			gem_writel(bp, RGMII_TX_CLK_SEL0, 0x0); /* 0x1c80 */
++			gem_writel(bp, RGMII_TX_CLK_SEL1, 0x0); /* 0x1c84 */
++		} else {
++			gem_writel(bp, MII_SELECT, 0x1); /* 0x1c18 */
++			gem_writel(bp, SEL_MII_ON_RGMII, 0x0); /* 0x1c1c */
++			gem_writel(bp, TX_CLK_SEL0, 0x0); /* 0x1c20 */
++			gem_writel(bp, TX_CLK_SEL1, 0x1); /* 0x1c24 */
++			gem_writel(bp, TX_CLK_SEL2, 0x0); /* 0x1c28 */
++			gem_writel(bp, TX_CLK_SEL3, 0x0); /* 0x1c2c */
++			gem_writel(bp, RX_CLK_SEL0, 0x0); /* 0x1c30 */
++			gem_writel(bp, RX_CLK_SEL1, 0x1); /* 0x1c34 */
++			gem_writel(bp, CLK_250M_DIV10_DIV100_SEL, 0x1); /* 0x1c38 */
++			gem_writel(bp, RX_CLK_SEL5, 0x1); /* 0x1c48 */
++			gem_writel(bp, RGMII_TX_CLK_SEL0, 0x0); /* 0x1c80 */
++			gem_writel(bp, RGMII_TX_CLK_SEL1, 0x0); /* 0x1c84 */
++		}
++	} else if (bp->phy_interface == PHY_INTERFACE_MODE_RMII) {
++		gem_writel(bp, RX_CLK_SEL5, 0x1); /* 0x1c48 */
++	}
++
++	if (speed == SPEED_100)
++		gem_writel(bp, HS_MAC_CONFIG, GEM_BFINS(HS_MAC_SPEED, HS_SPEED_100M,
++							gem_readl(bp, HS_MAC_CONFIG)));
++	else if (speed == SPEED_1000)
++		gem_writel(bp, HS_MAC_CONFIG, GEM_BFINS(HS_MAC_SPEED, HS_SPEED_1000M,
++							gem_readl(bp, HS_MAC_CONFIG)));
++	else if (speed == SPEED_2500)
++		gem_writel(bp, HS_MAC_CONFIG, GEM_BFINS(HS_MAC_SPEED, HS_SPEED_2500M,
++							gem_readl(bp, HS_MAC_CONFIG)));
++	else if (speed == SPEED_5000)
++		gem_writel(bp, HS_MAC_CONFIG, GEM_BFINS(HS_MAC_SPEED, HS_SPEED_5000M,
++							gem_readl(bp, HS_MAC_CONFIG)));
++	else if (speed == SPEED_10000)
++		gem_writel(bp, HS_MAC_CONFIG, GEM_BFINS(HS_MAC_SPEED, HS_SPEED_10000M,
++							gem_readl(bp, HS_MAC_CONFIG)));
++}
++
+ static void macb_mac_link_up(struct phylink_config *config,
+ 			     struct phy_device *phy,
+ 			     unsigned int mode, phy_interface_t interface,
+@@ -812,6 +960,9 @@ static void macb_mac_link_up(struct phylink_config *config,
+ 
+ 	spin_lock_irqsave(&bp->lock, flags);
+ 
++	if ((bp->caps & MACB_CAPS_SEL_CLK) && bp->sel_clk_hw)
++		bp->sel_clk_hw(bp, speed);
++
+ 	ctrl = macb_or_gem_readl(bp, NCFGR);
+ 
+ 	ctrl &= ~(MACB_BIT(SPD) | MACB_BIT(FD));
+@@ -891,6 +1042,11 @@ static bool macb_phy_handle_exists(struct device_node *dn)
+ 	return dn != NULL;
+ }
+ 
++static const struct property_entry phytium_e2000_rgmii_phy_props[] = {
++	PROPERTY_ENTRY_U32("tx-internal-delay-ps", 1500),
++	{ }
++};
++
+ static int macb_phylink_connect(struct macb *bp)
+ {
+ 	struct device_node *dn = bp->pdev->dev.of_node;
+@@ -908,6 +1064,14 @@ static int macb_phylink_connect(struct macb *bp)
+ 			return -ENXIO;
+ 		}
+ 
++		if (has_acpi_companion(&bp->pdev->dev) &&
++		    (bp->caps & MACB_CAPS_SEL_CLK) &&
++		    bp->phy_interface == PHY_INTERFACE_MODE_RGMII_TXID &&
++		    !dev_fwnode(&phydev->mdio.dev))
++			device_create_managed_software_node(&phydev->mdio.dev,
++							    phytium_e2000_rgmii_phy_props,
++							    NULL);
++
+ 		/* attach the mac to the phy */
+ 		ret = phylink_connect_phy(bp->phylink, phydev);
+ 	}
+@@ -2959,6 +3123,9 @@ static void macb_init_hw(struct macb *bp)
+ 	if (bp->caps & MACB_CAPS_JUMBO)
+ 		bp->rx_frm_len_mask = MACB_RX_JFRMLEN_MASK;
+ 
++	if (bp->caps & MACB_CAPS_SEL_CLK)
++		gem_writel(bp, AXI_PIPE, 0x1010);
++
+ 	macb_configure_dma(bp);
+ 
+ 	/* Enable RX partial store and forward and set watermark */
+@@ -3685,11 +3852,11 @@ static unsigned int gem_get_tsu_rate(struct macb *bp)
+ 	if (!IS_ERR(tsu_clk))
+ 		tsu_rate = clk_get_rate(tsu_clk);
+ 	/* try pclk instead */
+-	else if (!IS_ERR(bp->pclk)) {
++	else if (!IS_ERR_OR_NULL(bp->pclk)) {
+ 		tsu_clk = bp->pclk;
+ 		tsu_rate = clk_get_rate(tsu_clk);
+ 	} else
+-		return -ENOTSUPP;
++		return 0;
+ 	return tsu_rate;
+ }
+ 
+@@ -4636,6 +4803,92 @@ static int macb_clk_init(struct platform_device *pdev, struct clk **pclk,
+ 	return err;
+ }
+ 
++static int phytium_clk_init(struct platform_device *pdev, struct clk **pclk,
++			    struct clk **hclk, struct clk **tx_clk,
++			    struct clk **rx_clk, struct clk **tsu_clk)
++{
++	struct macb_platform_data *pdata;
++	int err;
++
++	pdata = dev_get_platdata(&pdev->dev);
++	if (pdata) {
++		*pclk = pdata->pclk;
++		*hclk = pdata->hclk;
++	} else if (has_acpi_companion(&pdev->dev)) {
++		*pclk = NULL;
++		*hclk = NULL;
++	} else {
++		*pclk = devm_clk_get(&pdev->dev, "pclk");
++		*hclk = devm_clk_get(&pdev->dev, "hclk");
++	}
++
++	if (IS_ERR(*pclk))
++		return dev_err_probe(&pdev->dev, PTR_ERR(*pclk),
++				     "failed to get pclk\n");
++
++	if (IS_ERR(*hclk))
++		return dev_err_probe(&pdev->dev, PTR_ERR(*hclk),
++				     "failed to get hclk\n");
++
++	*tx_clk = devm_clk_get_optional(&pdev->dev, "tx_clk");
++	if (IS_ERR(*tx_clk))
++		return PTR_ERR(*tx_clk);
++
++	*rx_clk = devm_clk_get_optional(&pdev->dev, "rx_clk");
++	if (IS_ERR(*rx_clk))
++		return PTR_ERR(*rx_clk);
++
++	*tsu_clk = devm_clk_get_optional(&pdev->dev, "tsu_clk");
++	if (IS_ERR(*tsu_clk))
++		return PTR_ERR(*tsu_clk);
++
++	err = clk_prepare_enable(*pclk);
++	if (err) {
++		dev_err(&pdev->dev, "failed to enable pclk (%d)\n", err);
++		return err;
++	}
++
++	err = clk_prepare_enable(*hclk);
++	if (err) {
++		dev_err(&pdev->dev, "failed to enable hclk (%d)\n", err);
++		goto err_disable_pclk;
++	}
++
++	err = clk_prepare_enable(*tx_clk);
++	if (err) {
++		dev_err(&pdev->dev, "failed to enable tx_clk (%d)\n", err);
++		goto err_disable_hclk;
++	}
++
++	err = clk_prepare_enable(*rx_clk);
++	if (err) {
++		dev_err(&pdev->dev, "failed to enable rx_clk (%d)\n", err);
++		goto err_disable_txclk;
++	}
++
++	err = clk_prepare_enable(*tsu_clk);
++	if (err) {
++		dev_err(&pdev->dev, "failed to enable tsu_clk (%d)\n", err);
++		goto err_disable_rxclk;
++	}
++
++	return 0;
++
++err_disable_rxclk:
++	clk_disable_unprepare(*rx_clk);
++
++err_disable_txclk:
++	clk_disable_unprepare(*tx_clk);
++
++err_disable_hclk:
++	clk_disable_unprepare(*hclk);
++
++err_disable_pclk:
++	clk_disable_unprepare(*pclk);
++
++	return err;
++}
++
+ static int macb_init(struct platform_device *pdev)
+ {
+ 	struct net_device *dev = platform_get_drvdata(pdev);
+@@ -5513,6 +5766,21 @@ static const struct macb_config raspberrypi_rp1_config = {
+ 	.jumbo_max_len = 10240,
+ };
+ 
++static const struct macb_config phytium_gem1p0_config = {
++	.caps = MACB_CAPS_GIGABIT_MODE_AVAILABLE |
++		MACB_CAPS_JUMBO |
++		MACB_CAPS_GEM_HAS_PTP |
++		MACB_CAPS_BD_RD_PREFETCH |
++		MACB_CAPS_NEEDS_RSTONUBR |
++		MACB_CAPS_SEL_CLK,
++	.dma_burst_length = 16,
++	.clk_init = phytium_clk_init,
++	.init = macb_init,
++	.jumbo_max_len = 10240,
++	.sel_clk_hw = phytium_gem1p0_sel_clk,
++	.usrio = &macb_default_usrio,
++};
++
+ static const struct of_device_id macb_dt_ids[] = {
+ 	{ .compatible = "cdns,at91sam9260-macb", .data = &at91sam9260_config },
+ 	{ .compatible = "cdns,macb" },
+@@ -5537,11 +5805,20 @@ static const struct of_device_id macb_dt_ids[] = {
+ 	{ .compatible = "xlnx,zynqmp-gem", .data = &zynqmp_config},
+ 	{ .compatible = "xlnx,zynq-gem", .data = &zynq_config },
+ 	{ .compatible = "xlnx,versal-gem", .data = &versal_config},
++	{ .compatible = "cdns,phytium-gem-1.0", .data = &phytium_gem1p0_config },
+ 	{ /* sentinel */ }
+ };
+ MODULE_DEVICE_TABLE(of, macb_dt_ids);
+ #endif /* CONFIG_OF */
+ 
++#ifdef CONFIG_ACPI
++static const struct acpi_device_id macb_acpi_ids[] = {
++	{ .id = "PHYT0036", .driver_data = (kernel_ulong_t)&phytium_gem1p0_config },
++	{ /* sentinel */ }
++};
++MODULE_DEVICE_TABLE(acpi, macb_acpi_ids);
++#endif
++
+ static const struct macb_config default_gem_config = {
+ 	.caps = MACB_CAPS_GIGABIT_MODE_AVAILABLE |
+ 		MACB_CAPS_JUMBO |
+@@ -5565,7 +5842,6 @@ static int macb_probe(struct platform_device *pdev)
+ 	struct clk *tsu_clk = NULL;
+ 	unsigned int queue_mask, num_queues;
+ 	bool native_io;
+-	phy_interface_t interface;
+ 	struct net_device *dev;
+ 	struct resource *regs;
+ 	u32 wtrmrk_rst_val;
+@@ -5586,6 +5862,15 @@ static int macb_probe(struct platform_device *pdev)
+ 			clk_init = macb_config->clk_init;
+ 			init = macb_config->init;
+ 		}
++	} else if (has_acpi_companion(&pdev->dev)) {
++		const struct macb_config *acpi_cfg;
++
++		acpi_cfg = acpi_device_get_match_data(&pdev->dev);
++		if (acpi_cfg) {
++			macb_config = acpi_cfg;
++			clk_init = macb_config->clk_init;
++			init = macb_config->init;
++		}
+ 	}
+ 
+ 	err = clk_init(pdev, &pclk, &hclk, &tx_clk, &rx_clk, &tsu_clk);
+@@ -5631,8 +5916,10 @@ static int macb_probe(struct platform_device *pdev)
+ 	bp->tx_clk = tx_clk;
+ 	bp->rx_clk = rx_clk;
+ 	bp->tsu_clk = tsu_clk;
+-	if (macb_config)
++	if (macb_config) {
+ 		bp->jumbo_max_len = macb_config->jumbo_max_len;
++		bp->sel_clk_hw = macb_config->sel_clk_hw;
++	}
+ 
+ 	if (!hw_is_gem(bp->regs, bp->native_io))
+ 		bp->max_tx_length = MACB_MAX_TX_LEN;
+@@ -5713,18 +6000,23 @@ static int macb_probe(struct platform_device *pdev)
+ 	if (bp->caps & MACB_CAPS_NEEDS_RSTONUBR)
+ 		bp->rx_intr_mask |= MACB_BIT(RXUBR);
+ 
+-	err = of_get_ethdev_address(np, bp->dev);
++	err = device_get_ethdev_address(&pdev->dev, bp->dev);
+ 	if (err == -EPROBE_DEFER)
+ 		goto err_out_free_netdev;
+ 	else if (err)
+ 		macb_get_hwaddr(bp);
+ 
+-	err = of_get_phy_mode(np, &interface);
+-	if (err)
+-		/* not found in DT, MII by default */
++	err = device_get_phy_mode(&pdev->dev);
++	if (err < 0)
++		/* not found in DT/ACPI, MII by default */
+ 		bp->phy_interface = PHY_INTERFACE_MODE_MII;
+ 	else
+-		bp->phy_interface = interface;
++		bp->phy_interface = err;
++
++	if (has_acpi_companion(&pdev->dev) &&
++	    (bp->caps & MACB_CAPS_SEL_CLK) &&
++	    bp->phy_interface == PHY_INTERFACE_MODE_RGMII)
++		bp->phy_interface = PHY_INTERFACE_MODE_RGMII_TXID;
+ 
+ 	/* IP specific init */
+ 	err = init(pdev);
+@@ -6092,6 +6384,7 @@ static struct platform_driver macb_driver = {
+ 	.driver		= {
+ 		.name		= "macb",
+ 		.of_match_table	= of_match_ptr(macb_dt_ids),
++		.acpi_match_table = ACPI_PTR(macb_acpi_ids),
+ 		.pm	= &macb_pm_ops,
+ 	},
+ 	.shutdown	= macb_shutdown,
+diff --git a/drivers/net/ethernet/cadence/macb_ptp.c b/drivers/net/ethernet/cadence/macb_ptp.c
+index 97b72f633d3b..863750877815 100644
+--- a/drivers/net/ethernet/cadence/macb_ptp.c
++++ b/drivers/net/ethernet/cadence/macb_ptp.c
+@@ -339,6 +339,10 @@ void gem_ptp_init(struct net_device *netdev)
+ 
+ 	/* nominal frequency and maximum adjustment in ppb */
+ 	bp->tsu_rate = bp->ptp_info->get_tsu_rate(bp);
++	if (!bp->tsu_rate || (int)bp->tsu_rate < 0) {
++		dev_dbg(&bp->pdev->dev, "PTP disabled: no TSU clock rate\n");
++		return;
++	}
+ 	bp->ptp_clock_info.max_adj = bp->ptp_info->get_ptp_max_adj();
+ 	gem_ptp_init_timer(bp);
+ 	gem_ptp_init_tsu(bp);
