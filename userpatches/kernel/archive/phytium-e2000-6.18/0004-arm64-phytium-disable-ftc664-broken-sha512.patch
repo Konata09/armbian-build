@@ -1,0 +1,61 @@
+From: Antigravity <antigravity@local>
+Date: Wed, 2 Dec 2026 17:17:00 +0800
+Subject: [PATCH] arm64: cpuinfo: disable broken ARMv8.2 SHA-512 on Phytium FTC664
+
+Phytium FTC664 cores (MIDR 0x701f6643, e.g. big cores on E2000Q)
+intermittently produce silent wrong digests when executing ARMv8.2
+SHA-512 crypto instructions (sha512h/sha512h2/sha512su0/sha512su1),
+even single-threaded at stock frequency. In practice this causes
+OpenSSH 9.8+/10.0 private host key unshielding (SHA-512 + AES-256-CTR)
+to fatally abort with "string is too large", and silently corrupts any
+SHA-512 workload scheduled on FTC664 cores.
+
+Clamp ID_AA64ISAR0_EL1.SHA2 from SHA512 (2) down to SHA256 (1) on
+Phytium FTC664 during __cpuinfo_store_cpu(). Because SHA2 is FTR_LOWER_SAFE,
+this cleanly removes HWCAP_SHA512 from AT_HWCAP, /proc/cpuinfo, emulated
+MRS reads, and kernel crypto while keeping AES, PMULL, SHA-1, SHA-256,
+CRC32, and SHA-3 intact.
+
+Signed-off-by: Antigravity <antigravity@local>
+---
+ arch/arm64/kernel/cpuinfo.c | 18 ++++++++++++++++++
+ 1 file changed, 18 insertions(+)
+
+diff --git a/arch/arm64/kernel/cpuinfo.c b/arch/arm64/kernel/cpuinfo.c
+index 111111111111..222222222222 100644
+--- a/arch/arm64/kernel/cpuinfo.c
++++ b/arch/arm64/kernel/cpuinfo.c
+@@ -11,6 +11,7 @@
+ #include <asm/cpufeature.h>
+ #include <asm/fpsimd.h>
+ 
++#include <linux/bitfield.h>
+ #include <linux/bitops.h>
+ #include <linux/bug.h>
+ #include <linux/compat.h>
+@@ -478,6 +479,23 @@ static void __cpuinfo_store_cpu(struct cpuinfo_arm64 *info)
+ 	info->reg_id_aa64dfr0 = read_cpuid(ID_AA64DFR0_EL1);
+ 	info->reg_id_aa64dfr1 = read_cpuid(ID_AA64DFR1_EL1);
+ 	info->reg_id_aa64isar0 = read_cpuid(ID_AA64ISAR0_EL1);
++	if (MIDR_IMPLEMENTOR(info->reg_midr) == ARM_CPU_IMP_PHYTIUM &&
++	    MIDR_PARTNUM(info->reg_midr) == PHYTIUM_CPU_PART_FTC664 &&
++	    FIELD_GET(ID_AA64ISAR0_EL1_SHA2_MASK, info->reg_id_aa64isar0) >=
++	    ID_AA64ISAR0_EL1_SHA2_SHA512) {
++		/*
++		 * Phytium FTC664 ARMv8.2 SHA-512 instructions intermittently
++		 * produce corrupted digests. Clamp SHA2 down to SHA-256 only
++		 * so neither kernel crypto nor userspace (AT_HWCAP / MRS)
++		 * enables SHA-512 CE.
++		 */
++		info->reg_id_aa64isar0 &= ~ID_AA64ISAR0_EL1_SHA2_MASK;
++		info->reg_id_aa64isar0 |=
++			FIELD_PREP(ID_AA64ISAR0_EL1_SHA2_MASK,
++				   ID_AA64ISAR0_EL1_SHA2_SHA256);
++		pr_info_once("Phytium FTC664 erratum: disabling broken ARMv8.2 SHA-512 extension\n");
++	}
++
+ 	info->reg_id_aa64isar1 = read_cpuid(ID_AA64ISAR1_EL1);
+ 	info->reg_id_aa64isar2 = read_cpuid(ID_AA64ISAR2_EL1);
+ 	info->reg_id_aa64isar3 = read_cpuid(ID_AA64ISAR3_EL1);
+-- 
+2.43.0
