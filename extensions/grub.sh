@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# @description Standard GRUB bootloader setup for UEFI-capable boards (amd64, arm64, loong64), with optional amd64 BIOS support and a `DISTRO_GENERIC_KERNEL` mode that boots the distro kernel instead of Armbian's. Installs `grub-efi`, generates `grub.cfg`, and sets `GRUB_GFXPAYLOAD_LINUX=text` with `splash plymouth.ignore-serial-consoles` to keep the framebuffer console on `fbcon` and kernel boot messages visible.
+# @description Standard GRUB bootloader setup for UEFI-capable boards (amd64, arm64, loong64), with optional amd64 BIOS support and a `DISTRO_GENERIC_KERNEL` mode that boots the distro kernel instead of Armbian's. Installs `grub-efi`, generates `grub.cfg`, and sets `GRUB_GFXPAYLOAD_LINUX=text` with `splash plymouth.ignore-serial-consoles loglevel=3` to keep the framebuffer console on `fbcon` with critical kernel messages only.
 
 # This runs *after* user_config. Don't change anything not coming from other variables or meant to be configured by the u ser.
 function extension_prepare_config__prepare_grub_standard() {
@@ -324,21 +324,25 @@ configure_grub() {
 	#      verbose/text theme", so a desktop installed later still
 	#      booted to a black/text screen.
 	#
-	# CLI images: NO 'quiet' and NO 'loglevel=3'. Plymouth still
-	# draws the splash on top of the kernel boot messages, but the
-	# messages remain visible underneath so users can see what their
-	# system is doing. Press Esc during boot to drop the splash and
-	# read the messages directly.
-	# Desktop images with Plymouth: a clean splash from GRUB to the
-	# desktop. No messages and no cursor; Esc still shows the boot log.
+	# All images: 'loglevel=3'. The console shows critical kernel messages only, during
+	# boot and after it. Kernel info and warning messages must not mix into the
+	# login prompt or the first-run setup. 'dmesg' and the journal keep them.
+	# With Plymouth: 'quiet'. A clean screen from GRUB to the splash (the logo on
+	# desktops, the progress line on CLI images), then to the desktop or the
+	# first-run wizard. The initramfs and the systemd boot status print nothing;
+	# systemd still shows failures, and Esc shows the boot log.
+	# Desktop images also hide the cursor. CLI images keep it for the console.
 	# Without Plymouth (PLYMOUTH=no) the messages stay: else the screen is blank.
 	GRUB_CMDLINE_LINUX_DEFAULT+=" splash plymouth.ignore-serial-consoles"
-	if [[ "${BUILD_DESKTOP}" == "yes" && "${PLYMOUTH}" == "yes" ]]; then
-		GRUB_CMDLINE_LINUX_DEFAULT+=" quiet loglevel=3 vt.global_cursor_default=0"
+	if [[ "${PLYMOUTH}" == "yes" ]]; then
+		GRUB_CMDLINE_LINUX_DEFAULT+=" quiet"
+		[[ "${BUILD_DESKTOP}" == "yes" ]] && GRUB_CMDLINE_LINUX_DEFAULT+=" vt.global_cursor_default=0"
 	fi
-	if [[ "${ARCH}" == "amd64" ]]; then
-		GRUB_CMDLINE_LINUX_DEFAULT+=" i915.force_probe=*"
-	fi
+	# After 'quiet': the kernel applies both in order, and 'quiet' sets
+	# CONFIG_CONSOLE_LOGLEVEL_QUIET. The console prints levels below 3:
+	# critical (2) and worse. Errors (3), often harmless firmware noise
+	# such as ACPI BIOS errors, go to 'dmesg' and the journal only.
+	GRUB_CMDLINE_LINUX_DEFAULT+=" loglevel=3"
 
 	# Enable Armbian Wallpaper on GRUB
 	if [[ "${VENDOR}" == Armbian ]]; then
@@ -358,10 +362,19 @@ configure_grub() {
 	declare grub_font="/boot/grub/fonts/unicode.pf2"
 	[[ "${BUILD_DESKTOP}" == "yes" ]] && grub_font="/boot/grub/fonts/armbian-hidpi.pf2"
 
+	# Hidden menu: Ubuntu GRUB shows it while Esc or Shift is held.
+	# Debian GRUB has no such key check: wait 1 s for Esc.
+	declare grub_timeout_style=menu grub_timeout="${UEFI_GRUB_TIMEOUT}"
+	if [[ "${UEFI_GRUB_HIDDEN_MENU:-no}" == "yes" ]]; then
+		grub_timeout_style=hidden
+		grub_timeout=0
+		[[ "${DISTRIBUTION}" == "Ubuntu" ]] || grub_timeout=1
+	fi
+
 	cat <<- grubCfgFrag >> "${MOUNT}"/etc/default/grub.d/98-armbian.cfg
 		GRUB_CMDLINE_LINUX_DEFAULT="${GRUB_CMDLINE_LINUX_DEFAULT}"
-		GRUB_TIMEOUT_STYLE=menu                                  # Show the menu with Kernel options (Armbian or -generic)...
-		GRUB_TIMEOUT=${UEFI_GRUB_TIMEOUT}                        # ... for ${UEFI_GRUB_TIMEOUT} seconds, then boot the Armbian default.
+		GRUB_TIMEOUT_STYLE=${grub_timeout_style}                 # Menu with Kernel options (Armbian or -generic), or hidden...
+		GRUB_TIMEOUT=${grub_timeout}                             # ... for ${grub_timeout} seconds, then boot the Armbian default.
 		GRUB_DISTRIBUTOR="${UEFI_GRUB_DISTRO_NAME}"              # On GRUB menu will show up as "Armbian GNU/Linux" (will show up in some UEFI BIOS boot menu (F8?) as "armbian", not on others)
 		GRUB_BACKGROUND="/usr/share/images/grub/wallpaper.png"   # Armbian GRUB wallpaper. 05_debian_theme gives GRUB_BACKGROUND precedence over the WALLPAPER sourced from /usr/share/desktop-base/grub_background.sh, so the Armbian image wins even on Debian desktop images where desktop-base ships (and overwrites) that file to point at its own theme wallpaper (Trixie: ceratopsian). Ubuntu already showed the Armbian image; this makes it deterministic on both.
 		GRUB_DISABLE_SUBMENU=y                                   # Do not put all kernel options into a submenu, instead, list them all on the main menu.
@@ -371,6 +384,32 @@ configure_grub() {
 		GRUB_DISABLE_UUID=false                 # Be explicit about wanting UUID
 		GRUB_DISABLE_LINUX_UUID=false          # Be explicit about wanting UUID
 	grubCfgFrag
+
+	# Hidden menu: show it when os-prober finds another system. Ubuntu
+	# 30_os-prober does this already. Debian does not.
+	cat <<- 'grubOtherOs' > "${MOUNT}"/etc/grub.d/31_armbian-other-os
+		#!/bin/sh
+		# Armbian: show the hidden GRUB menu for 10 s when another system is found.
+		set -e
+		[ "${GRUB_TIMEOUT_STYLE}" = hidden ] || exit 0
+		# grub-mkconfig -o writes the output of each script to <cfg>.new.
+		cfg="$(readlink /proc/$$/fd/1 || true)"
+		case "$cfg" in
+			*.new) [ -f "$cfg" ] || exit 0 ;;
+			*) exit 0 ;; # output to a terminal or a pipe
+		esac
+		grep -q "osprober-" "$cfg" || exit 0
+		cat <<- EOF
+			set timeout_style=menu
+			# timeout=-1 (recordfail): wait for the user. Keep it.
+			if [ "\${timeout}" -ge 0 ]; then
+			  if [ "\${timeout}" -lt 10 ]; then
+			    set timeout=10
+			  fi
+			fi
+		EOF
+	grubOtherOs
+	run_host_command_logged chmod -v +x "${MOUNT}"/etc/grub.d/31_armbian-other-os
 
 	# Silent boot: 10_linux prints "Loading Linux ..." and "Loading initial ramdisk ..."
 	# before each linux/initrd line. Debian always does; Ubuntu does with GRUB_DISABLE_SUBMENU=y.
@@ -395,8 +434,19 @@ configure_grub() {
 		tmp="$(mktemp "$cfg.quiet.XXXXXX")" || exit 0
 		trap 'rm -f "$tmp"' EXIT
 		# grub-mkconfig writes more to <cfg>.new after this script, at its own offset.
-		# Keep the length: change "echo" to "#   " before a linux, initrd or devicetree line.
-		awk 'NR > 1 { if (prev ~ /^[ \t]*echo[ \t]/ && $0 ~ /^[ \t]*(linux|initrd|devicetree)/) sub(/echo/, "#   ", prev); print prev }
+		# Keep the length: change "echo" to "#   " before an initrd or devicetree line.
+		# The echo before the linux line becomes "clear", padded with spaces: it also
+		# removes "Booting `...'", which GRUB prints itself when it starts the entry.
+		# LC_ALL=C: length() and substr() count bytes, as the length check below.
+		LC_ALL=C awk 'NR > 1 {
+				if (prev ~ /^[ \t]*echo[ \t]/ && $0 ~ /^[ \t]*linux/) {
+					n = length(prev); match(prev, /^[ \t]*/)
+					line = substr(prev, 1, RLENGTH) "clear #"
+					while (length(line) < n) line = line " "
+					prev = substr(line, 1, n)
+				} else if (prev ~ /^[ \t]*echo[ \t]/ && $0 ~ /^[ \t]*(initrd|devicetree)/) sub(/echo/, "#   ", prev)
+				print prev
+			}
 			{ prev = $0 }
 			END { if (NR) print prev }' "$cfg" > "$tmp"
 		[ "$(wc -c < "$tmp")" -eq "$(wc -c < "$cfg")" ] || exit 0

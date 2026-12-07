@@ -8,9 +8,11 @@
 #
 declare -g SERIALCON="${SERIALCON:-tty1}"            # Consistent serial console device unlikely on UEFI arch pair. Customize if otherwise.
 declare -g UEFI_GRUB_TIMEOUT=${UEFI_GRUB_TIMEOUT:-3} # Default 3-seconds timeout for GRUB menu.
+declare -g UEFI_GRUB_HIDDEN_MENU=${UEFI_GRUB_HIDDEN_MENU:-yes} # Hide the menu, no timeout. Esc shows it.
 declare -g BOARD_FIRMWARE_INSTALL="-full"            # Install full firmware for UEFI boards
 declare -g DISTRO_GENERIC_KERNEL=no
 declare -g POWER_MANAGEMENT_FEATURES=yes # Suspend and resume might work well in UEFI, elsewhere is disabled by default
+declare -g INSTALL_CLONE_SUPPORTED="${INSTALL_CLONE_SUPPORTED:-yes}" # The first-run wizard can copy the system to another drive. Tested on UEFI only.
 
 # Intel SOF (Sound Open Firmware) DSP blobs for Meteor / Lunar / Panther
 # Lake and friends. Most UEFI x86 laptops route audio through SOF — without
@@ -29,12 +31,13 @@ case "${BRANCH}" in
 		declare -g DISTRO_GENERIC_KERNEL=yes
 		;;
 	cloud)
-		declare -g GRUB_CMDLINE_LINUX_DEFAULT="selinux=0 loglevel=3 max_loop=32"
+		declare -g GRUB_CMDLINE_LINUX_DEFAULT="selinux=0 max_loop=32"
 		declare -g KERNEL_MAJOR_MINOR="6.18"
 		declare -g LINUXCONFIG="linux-uefi-${LINUXFAMILY}-cloud"
 		declare -g INSTALL_ARMBIAN_FIRMWARE="no"
 		declare -g EXTRAWIFI="no"
 		declare -g UEFI_GRUB_TIMEOUT=0
+		declare -g UEFI_GRUB_HIDDEN_MENU=no
 		# Text GRUB: the graphical one sets the QEMU standard VGA through video_bochs.
 		# The cloud kernel has only the EFI framebuffer: its console is then unreadable.
 		declare -g UEFI_GRUB_TERMINAL="console"
