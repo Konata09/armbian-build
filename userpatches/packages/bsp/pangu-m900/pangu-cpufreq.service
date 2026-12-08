@@ -1,0 +1,12 @@
+[Unit]
+Description=Configure Pangu M900 CPU frequency (performance + 2400 MHz OC)
+After=systemd-modules-load.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'for p in /sys/devices/system/cpu/cpufreq/policy*; do [ -w "$p/scaling_governor" ] && echo performance > "$p/scaling_governor"; done && /sbin/modprobe pangu_oc'
+ExecStop=/bin/sh -c '/sbin/modprobe -r pangu_oc 2>/dev/null || true'
+
+[Install]
+WantedBy=multi-user.target
